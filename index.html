@@ -87,6 +87,7 @@ async function onCode(code) {
   catch (e) { say(e.message); last = ''; }
   busy = false;
 }
+  const m = code.replace(/[٠-٩]/g, d => d.charCodeAt(0) - 1632).match(/\d{14}/); if (m) code = m[0];
 async function scan() {
   if (qr) return;
   qr = new Html5Qrcode('reader');
