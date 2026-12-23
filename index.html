@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حضور حبة خردل</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+body{font-family:Tahoma,sans-serif;max-width:600px;margin:auto;padding:12px;background:#fff;color:#1d2b24}
+h1{color:#8a6d00;font-size:1.4rem}
+input,button,select{font:inherit;padding:10px;margin:4px 0;width:100%;box-sizing:border-box}
+button{background:#1f5c43;color:#fff;border:0;border-radius:6px}
+section{border-top:2px solid #d9b63a;padding:10px 0}
+#msg{font-weight:bold;min-height:1.5em}
+[hidden]{display:none}
+li{margin:8px 0}
+</style>
+</head>
+<body>
+<h1>حضور حبة خردل</h1>
+<p id="msg"></p>
+<div id="login">
+  <input id="name" placeholder="اسم المستخدم">
+  <input id="pass" type="password" placeholder="كلمة السر">
+  <button onclick="start()">دخول</button>
+</div>
+<div id="app" hidden>
+  <section>
+    <button onclick="scan()">تشغيل الكاميرا ومسح الأكواد</button>
+    <button onclick="stopScan()">إيقاف الكاميرا</button>
+    <div id="reader"></div>
+  </section>
+  <section>
+    <input id="date" type="date">
+    <button onclick="report()">عرض الحضور والغياب</button>
+    <div id="out"></div>
+  </section>
+  <section id="admin" hidden>
+    <input id="year" type="number" placeholder="سنة الالتحاق (اختياري)">
+    <input id="school" placeholder="اسم المدرسة (اختياري)">
+    <button onclick="exportCsv()">تنزيل كشف إكسيل</button>
+  </section>
+</div>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbz0xteY8-PzCraTZWeoIUgDfBWBOrY8XjboQpfQpN5uR1xEnmr0pV_ndRjG81NDkKgGKA/exec
+';
+let auth, qr, last = '', lastAt = 0, busy = false;
+const $ = id => document.getElementById(id);
+const say = t => $('msg').textContent = t;
+const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+async function call(data) {
+  const res = await fetch(API, {method: 'POST', body: JSON.stringify({...auth, ...data})});
+  const out = await res.json();
+  if (out.error) throw new Error(out.error);
+  return out;
+}
+async function start() {
+  auth = {name: $('name').value.trim(), pass: $('pass').value};
+  say('ثواني...');
+  if (await report()) {
+    $('login').hidden = true;
+    $('app').hidden = false;
+  }
+}
+async function report() {
+  try {
+    const r = await call({action: 'report', date: $('date').value});
+    $('date').value = r.date;
+    $('admin').hidden = r.role !== 'admin';
+    let total = 0, present = 0, html = '';
+    for (const [school, g] of Object.entries(r.schools)) {
+      total += g.total; present += g.present;
+      html += `<details><summary>${esc(school)}: حاضر ${g.present} من ${g.total}، لم يحضر ${g.absent.length}</summary><ul>` +
+        g.absent.map(a => `<li>${esc(a.name)} <a href="tel:${esc(a.phone)}">${esc(a.phone)}</a></li>`).join('') +
+        '</ul></details>';
+    }
+    $('out').innerHTML = `<p><b>الإجمالي: ${total}، الحاضرين: ${present}</b></p>` + html;
+    say('');
+    return true;
+  } catch (e) { say(e.message); return false; }
+}
+async function onCode(code) {
+  if (busy || (code === last && Date.now() - lastAt < 5000)) return;
+  busy = true; last = code; lastAt = Date.now();
+  say('جاري التسجيل...');
+  try { say((await call({action: 'scan', code})).message); navigator.vibrate?.(150); }
+  catch (e) { say(e.message); last = ''; }
+  busy = false;
+}
+async function scan() {
+  if (qr) return;
+  qr = new Html5Qrcode('reader');
+  try { await qr.start({facingMode: 'environment'}, {fps: 10, qrbox: 230}, onCode); }
+  catch (e) { qr = null; say('اسمحي للمتصفح يستخدم الكاميرا'); }
+}
+async function stopScan() {
+  if (!qr) return;
+  await qr.stop(); qr.clear(); qr = null;
+}
+async function exportCsv() {
+  try {
+    const r = await call({action: 'students'});
+    const y = $('year').value, s = $('school').value.trim();
+    const list = r.rows.filter(x => (!y || x[7].includes(y)) && (!s || x[2].trim() === s));
+    const csv = [r.head, ...list].map(row => row.map(v => {
+      v = String(v);
+      if (/^[=+\-@]/.test(v)) v = "'" + v;
+      if (/^\d{10,}$/.test(v)) v = '\t' + v;
+      return '"' + v.replace(/"/g, '""') + '"';
+    }).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv'}));
+    a.download = 'students.csv';
+    a.click();
+    say('عدد الأطفال في الكشف: ' + list.length);
+  } catch (e) { say(e.message); }
+}
+</script>
+</body>
+</html>
